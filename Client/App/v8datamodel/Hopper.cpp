@@ -91,6 +91,21 @@ Reflection::EnumDesc<HopperBin::BinType>::EnumDesc() : EnumDescriptor("BinType",
 	addPair(HopperBin::SLINGSHOT_TOOL, "Slingshot");
 	addPair(HopperBin::ROCKET_TOOL, "Rocket");
 	addPair(HopperBin::LASER_TOOL, "Laser");
+	addPair(HopperBin::FLAT_TOOL, "Flat");
+	addPair(HopperBin::GLUE_TOOL, "Glue");
+	addPair(HopperBin::WELD_TOOL, "Weld");
+	addPair(HopperBin::STUDS_TOOL, "Studs");
+	addPair(HopperBin::INLET_TOOL, "Inlet");
+	addPair(HopperBin::HINGE_TOOL, "Hinge");
+	addPair(HopperBin::RIGHT_MOTOR_TOOL, "RightMotor");
+	addPair(HopperBin::LEFT_MOTOR_TOOL, "LeftMotor");
+	addPair(HopperBin::OSCILLATE_MOTOR_TOOL, "OscillateMotor");
+	addPair(HopperBin::MODEL_SET_FRONT_TOOL, "ModelSetFront");
+	addPair(HopperBin::ANCHOR_TOOL, "Anchor");
+	addPair(HopperBin::LOCK_TOOL, "Lock");
+	addPair(HopperBin::RESIZE_TOOL, "Resize");
+	addPair(HopperBin::AXIS_MOVE_TOOL, "AxisMove");
+	addPair(HopperBin::NULL_TOOL, "NullTool");
 }
 
 void BackpackItem::render2d(Adorn* adorn)
