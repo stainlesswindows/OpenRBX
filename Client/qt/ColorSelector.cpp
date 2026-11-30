@@ -1,11 +1,29 @@
 #include "ColorSelector.h"
 
 #include <G3D/Color3uint8.h>
+#include <QApplication>
+#include <QCursor>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
+#include <QScrollBar>
 #include <QStyleOption>
 #include <QToolTip>
+#include <QWheelEvent>
+
+namespace {
+constexpr int kColumns         = 8;
+constexpr int kCellSize        = 32;
+constexpr int kTopMargin       = 4;
+constexpr int kBottomMargin    = 4;
+constexpr int kLeftMargin      = 2;
+constexpr int kRightMargin     = 2;
+constexpr int kScrollBarWidth  = 14;
+// How many rows are visible before a scrollbar appears.
+// The widget still auto-shrinks to fit smaller palettes; this is just the cap.
+constexpr int kMaxVisibleRows  = 8;
+}
 
 QColor brickColorToQColor(RBX::BrickColor color)
 {
@@ -13,14 +31,101 @@ QColor brickColorToQColor(RBX::BrickColor color)
 	return QColor(rgb.r, rgb.g, rgb.b);
 }
 
-ColorSelector::ColorSelector(QWidget* parent) : QWidget(parent), m_color(RBX::BrickColor::colorPalette().front())
+ColorSelector::ColorSelector(QWidget* parent)
+	: QWidget(parent)
+	, m_color(RBX::BrickColor::colorPalette().front())
+	, m_hot(-1)
+	, m_pressed(-1)
+	, m_scrollOffset(0)
 {
 	setMouseTracking(true);
+
+	m_scrollBar = new QScrollBar(Qt::Vertical, this);
+	m_scrollBar->hide();
+	connect(m_scrollBar, &QScrollBar::valueChanged, this, [this](int v) {
+		m_scrollOffset = v;
+		// Re-evaluate hover under the cursor since rows moved.
+		if (underMouse()) {
+			int hit = hitTest(mapFromGlobal(QCursor::pos()));
+			m_hot = hit;
+		}
+		update();
+	});
+
+	updateScrollBar();
+}
+
+int ColorSelector::rowCount() const
+{
+	int count = static_cast<int>(RBX::BrickColor::colorPalette().size());
+	return (count + kColumns - 1) / kColumns;
+}
+
+int ColorSelector::contentHeight() const
+{
+	return kTopMargin + rowCount() * kCellSize + kBottomMargin;
 }
 
 QSize ColorSelector::sizeHint() const
 {
-	return QSize(260, 136);
+	int visibleRows = qMin(rowCount(), kMaxVisibleRows);
+	int h = kTopMargin + visibleRows * kCellSize + kBottomMargin;
+	int w = kLeftMargin + kColumns * kCellSize + kRightMargin;
+	if (rowCount() > kMaxVisibleRows) {
+		w += kScrollBarWidth;
+	}
+	return QSize(w, h);
+}
+
+QSize ColorSelector::minimumSizeHint() const
+{
+	int h = kTopMargin + kCellSize + kBottomMargin;
+	int w = kLeftMargin + kColumns * kCellSize + kRightMargin;
+	return QSize(w, h);
+}
+
+void ColorSelector::updateScrollBar()
+{
+	if (width() <= 0 || height() <= 0) {
+		m_scrollBar->hide();
+		return;
+	}
+
+	int contentH = contentHeight();
+	int viewportH = height();
+
+	if (contentH > viewportH) {
+		int sbX = width() - kScrollBarWidth - 1;
+		m_scrollBar->setGeometry(sbX, 1, kScrollBarWidth, viewportH - 2);
+		m_scrollBar->setRange(0, contentH - viewportH);
+		m_scrollBar->setPageStep(viewportH);
+		m_scrollBar->setSingleStep(kCellSize);
+		m_scrollBar->show();
+	} else {
+		m_scrollBar->hide();
+		if (m_scrollOffset != 0) {
+			m_scrollOffset = 0;
+			m_scrollBar->setValue(0);
+			update();
+		}
+		m_scrollBar->setRange(0, 0);
+	}
+}
+
+void ColorSelector::resizeEvent(QResizeEvent* event)
+{
+	QWidget::resizeEvent(event);
+	updateScrollBar();
+}
+
+void ColorSelector::wheelEvent(QWheelEvent* event)
+{
+	if (m_scrollBar->isVisible()) {
+		QApplication::sendEvent(m_scrollBar, event);
+		event->accept();
+	} else {
+		QWidget::wheelEvent(event);
+	}
 }
 
 void ColorSelector::setColor(RBX::BrickColor color)
@@ -31,9 +136,11 @@ void ColorSelector::setColor(RBX::BrickColor color)
 
 QRect ColorSelector::cellRect(int index) const
 {
-	int x = index % 8;
-	int y = index / 8;
-	return QRect(2 + x * 32, 4 + y * 32, 32, 32);
+	int x = index % kColumns;
+	int y = index / kColumns;
+	return QRect(kLeftMargin + x * kCellSize,
+				 kTopMargin + y * kCellSize - m_scrollOffset,
+				 kCellSize, kCellSize);
 }
 
 int ColorSelector::hitTest(QPoint point) const
@@ -47,13 +154,18 @@ int ColorSelector::hitTest(QPoint point) const
 	return -1;
 }
 
-void ColorSelector::paintEvent(QPaintEvent* event)
+void ColorSelector::paintEvent(QPaintEvent* /*event*/)
 {
 	QPainter painter(this);
 	const RBX::BrickColor::Colors& colors = RBX::BrickColor::colorPalette();
 
 	for (int i = 0; i < static_cast<int>(colors.size()); i++) {
 		QRect cell = cellRect(i);
+		// Skip cells fully outside the viewport (helps a lot when the
+		// palette is large and only a few rows are visible).
+		if (cell.bottom() < 0 || cell.top() > height()) {
+			continue;
+		}
 		bool selected = colors[i] == m_color;
 
 		if (i == m_hot || selected) {
@@ -100,7 +212,7 @@ bool ColorSelector::event(QEvent* event)
 void ColorSelector::mouseMoveEvent(QMouseEvent* event)
 {
 	int hit = hitTest(event->position().toPoint());
-	if (hit != -1 && hit != m_hot) {
+	if (hit != m_hot) {
 		m_hot = hit;
 		update();
 	}
@@ -128,7 +240,7 @@ void ColorSelector::mouseReleaseEvent(QMouseEvent* event)
 	}
 }
 
-void ColorSelector::leaveEvent(QEvent* event)
+void ColorSelector::leaveEvent(QEvent* /*event*/)
 {
 	m_hot = -1;
 	update();

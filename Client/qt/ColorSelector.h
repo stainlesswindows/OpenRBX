@@ -6,6 +6,8 @@
 #include <QWidget>
 #include <functional>
 
+class QScrollBar;
+
 QColor brickColorToQColor(RBX::BrickColor color);
 
 class ColorSelector : public QWidget
@@ -17,10 +19,13 @@ public:
 	void onColorSelected(std::function<void(RBX::BrickColor)> handler) { m_colorSelected = std::move(handler); }
 
 	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override;
 
 protected:
 	bool event(QEvent* event) override;
 	void paintEvent(QPaintEvent* event) override;
+	void resizeEvent(QResizeEvent* event) override;
+	void wheelEvent(QWheelEvent* event) override;
 	void mouseMoveEvent(QMouseEvent* event) override;
 	void mousePressEvent(QMouseEvent* event) override;
 	void mouseReleaseEvent(QMouseEvent* event) override;
@@ -29,9 +34,14 @@ protected:
 private:
 	QRect cellRect(int index) const;
 	int hitTest(QPoint point) const;
+	int rowCount() const;
+	int contentHeight() const;
+	void updateScrollBar();
 
 	int m_hot = -1;
 	int m_pressed = -1;
+	int m_scrollOffset = 0;
+	QScrollBar* m_scrollBar = nullptr;
 	RBX::BrickColor m_color;
 	std::function<void(RBX::BrickColor)> m_colorSelected;
 };
