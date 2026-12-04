@@ -10,10 +10,10 @@ class Instance;
 class InstanceHandle
 {
 private:
-	std::shared_ptr<Instance> target;
+	std::shared_ptr<std::shared_ptr<Instance>> target;
 
 public:
-	InstanceHandle() {}
+	InstanceHandle();
 	InstanceHandle(Instance* target);
 	InstanceHandle(std::shared_ptr<Instance>);
 	InstanceHandle(const InstanceHandle& other) = default;
@@ -24,7 +24,10 @@ public:
 
 	bool empty() const;
 
-	std::shared_ptr<Instance> getTarget() const { return target; }
+	std::shared_ptr<Instance> getTarget() const
+	{
+		return target ? *target : std::shared_ptr<Instance>();
+	}
 
 	void linkTo(std::shared_ptr<Instance> target);
 

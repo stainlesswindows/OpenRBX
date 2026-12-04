@@ -797,6 +797,7 @@ void CRobloxDoc::run()
 	if (dataModel()->create<RBX::RunService>()->getRunState() == RBX::RS_NORMAL) {
 		m_resetState.reset(SerializerV2::newRootElement());
 		dataModel()->writeChildren(m_resetState.get());
+		SerializerV2::isolateHandles(m_resetState.get());
 	}
 
 	RBX::ServiceProvider::create<RBX::RunService>(dataModel().get())->run();
@@ -819,6 +820,7 @@ void CRobloxDoc::runsolo()
 	// Save state for reset, same as run()
 	m_resetState.reset(SerializerV2::newRootElement());
 	dataModel()->writeChildren(m_resetState.get());
+	SerializerV2::isolateHandles(m_resetState.get());
 
 	// Ensure the Visit service is present (equivalent to game:GetService("Visit"))
 	RBX::ServiceProvider::create<RBX::Visit>(dataModel().get());
