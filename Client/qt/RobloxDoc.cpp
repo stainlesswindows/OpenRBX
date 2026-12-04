@@ -344,7 +344,8 @@ CRobloxDoc::CRobloxDoc() : m_verbs([this]() { return dataModel(); }, [this]() { 
 	addCommand(ID_EDIT_REDO, [this]() { redo(); });
 	addCommand(ID_RUN_PAUSE, [this]() { pause(); });
 	addCommand(ID_RUN_RESET, [this]() { reset(); });
-	addCommand(ID_RUN_RUN, [this]() { run(); });
+	addCommand(ID_RUN_RUN, [this]() { run(); });	
+	addCommand(ID_RUN_SOLO, [this]() { runsolo(); });
 	addCommand(ID_TOOLS_GC, [this]() { collectGarbage(); });
 
 	for (unsigned id :
@@ -367,6 +368,7 @@ CRobloxDoc::CRobloxDoc() : m_verbs([this]() { return dataModel(); }, [this]() { 
 	addCommandUpdate(ID_RUN_PAUSE, [this](CommandState& state) { updatePause(state); });
 	addCommandUpdate(ID_RUN_RESET, [this](CommandState& state) { updateReset(state); });
 	addCommandUpdate(ID_RUN_RUN, [this](CommandState& state) { updateRun(state); });
+	addCommandUpdate(ID_RUN_SOLO, [this](CommandState& state) { updateRunSolo(state); });	
 	addCommandUpdate(ID_TOOLS_GC, [this](CommandState& state) { updateCollectGarbage(state); });
 	addCommandUpdate(ID_COMMAND_THREADS, [this](CommandState& state) { updateThreadCount(state); });
 	addCommandUpdate(ID_COMMAND_HEAP, [this](CommandState& state) { updateHeapSize(state); });
@@ -583,8 +585,12 @@ void CRobloxDoc::updateReset(CommandState& state)
 {
 	RBX::DataModel::Lock lock(m_workspace->dataModel());
 	RBX::RunState runState = dataModel()->create<RBX::RunService>()->getRunState();
-	bool hasLocalPlayer = RBX::Network::Players::findLocalPlayer(dataModel().get()) != nullptr;
-	state.enabled = runState != RBX::RS_NORMAL && !hasLocalPlayer;
+	// Disable reset only when acting as a real network client (joined a server).
+	// Solo play and plain run() both run entirely in-editor, so reset is always
+	// available there regardless of whether a local player exists.
+	bool isNetworkClient = !m_isSoloPlay &&
+	                       RBX::Network::Players::clientIsPresent(dataModel().get(), true);
+	state.enabled = runState != RBX::RS_NORMAL && !isNetworkClient;
 }
 
 void CRobloxDoc::updateRun(CommandState& state)
@@ -593,6 +599,18 @@ void CRobloxDoc::updateRun(CommandState& state)
 	RBX::RunService* runService = dataModel()->create<RBX::RunService>();
 	state.enabled = !runService->runDisabled && !runService->isRunState();
 }
+
+void CRobloxDoc::updateRunSolo(CommandState& state)
+{
+	RBX::DataModel::Lock lock(m_workspace->dataModel());
+	RBX::RunService* runService = dataModel()->create<RBX::RunService>();
+	// Solo play is only available when the simulation is fully stopped (RS_NORMAL),
+	// no network session is active, and no local player exists.
+	bool networkClientPresent = RBX::Network::Players::clientIsPresent(dataModel().get(), true);
+	bool hasLocalPlayer = RBX::Network::Players::findLocalPlayer(dataModel().get()) != nullptr;
+	state.enabled = !runService->runDisabled && runService->isEditState() && !networkClientPresent && !hasLocalPlayer;
+}
+
 
 void CRobloxDoc::updateFpsIndicator(CommandState& state)
 {
@@ -761,6 +779,11 @@ void CRobloxDoc::reset()
 	RBX::DataModel::Lock lock(m_workspace->dataModel());
 	if (dataModel()->create<RBX::RunService>()->getRunState() != RBX::RS_NORMAL) {
 		RBX::ServiceProvider::create<RBX::RunService>(dataModel().get())->reset();
+
+		// Clear the solo flag before restoring state; clearContents() removes all
+		// Players children (clearing localPlayer and its character) before restoring.
+		m_isSoloPlay = false;
+
 		dataModel()->clearContents();
 		SerializerV2::load(m_resetState.get(), dataModel().get());
 		dataModel()->getWorkspace()->joinAllHack();
@@ -774,9 +797,48 @@ void CRobloxDoc::run()
 	if (dataModel()->create<RBX::RunService>()->getRunState() == RBX::RS_NORMAL) {
 		m_resetState.reset(SerializerV2::newRootElement());
 		dataModel()->writeChildren(m_resetState.get());
+		SerializerV2::isolateHandles(m_resetState.get());
 	}
 
 	RBX::ServiceProvider::create<RBX::RunService>(dataModel().get())->run();
+}
+
+void CRobloxDoc::runsolo()
+{
+	RBX::DataModel::Lock lock(m_workspace->dataModel());
+	RBX::RunService* runService = dataModel()->create<RBX::RunService>();
+	if (runService->runDisabled || !runService->isEditState()) {
+		return;
+	}
+
+	RBX::Network::Players* players =
+		RBX::ServiceProvider::create<RBX::Network::Players>(dataModel().get());
+	if (players->getLocalPlayer()) {
+		return;
+	}
+
+	// Save state for reset, same as run()
+	m_resetState.reset(SerializerV2::newRootElement());
+	dataModel()->writeChildren(m_resetState.get());
+	SerializerV2::isolateHandles(m_resetState.get());
+
+	// Ensure the Visit service is present (equivalent to game:GetService("Visit"))
+	RBX::ServiceProvider::create<RBX::Visit>(dataModel().get());
+
+	// Create the local player (equivalent to Players:CreateLocalPlayer(0))
+	std::shared_ptr<RBX::Instance> playerInstance = players->createLocalPlayer(0);
+
+	// Load the character before starting simulation so its scripts start cleanly with Workspace::start()
+	// (equivalent to player:LoadCharacter())
+	if (RBX::Network::Player* player =
+			dynamic_cast<RBX::Network::Player*>(playerInstance.get())) {
+		player->loadCharacter();
+	}
+
+	// Start the simulation (equivalent to RunService:run())
+	runService->run();
+
+	m_isSoloPlay = true;
 }
 
 void CRobloxDoc::insertLDraw()
