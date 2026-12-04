@@ -502,6 +502,11 @@ void DataModel::renderPass3dAdorn(Adorn* adorn)
 
 void DataModel::clearContents()
 {
+	Network::Players* players = find<Network::Players>();
+	if (players) {
+		players->removeAllChildren();
+	}
+
 	workspace->setMouseCommand(nullptr);
 
 	workspace->removeAllChildren();
@@ -524,6 +529,8 @@ void DataModel::clearContents()
 		context->closeState();
 		ScriptContext::propScriptsDisabled.setValue(context, false);
 	}
+
+	guiTarget = nullptr;
 }
 
 void DataModel::save(ContentId contentId)

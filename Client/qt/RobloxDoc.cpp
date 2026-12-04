@@ -604,10 +604,11 @@ void CRobloxDoc::updateRunSolo(CommandState& state)
 {
 	RBX::DataModel::Lock lock(m_workspace->dataModel());
 	RBX::RunService* runService = dataModel()->create<RBX::RunService>();
-	// Solo play is only available when the simulation is fully stopped (RS_NORMAL)
-	// and no network session is active.
+	// Solo play is only available when the simulation is fully stopped (RS_NORMAL),
+	// no network session is active, and no local player exists.
 	bool networkClientPresent = RBX::Network::Players::clientIsPresent(dataModel().get(), true);
-	state.enabled = !runService->runDisabled && !runService->isRunState() && !networkClientPresent;
+	bool hasLocalPlayer = RBX::Network::Players::findLocalPlayer(dataModel().get()) != nullptr;
+	state.enabled = !runService->runDisabled && runService->isEditState() && !networkClientPresent && !hasLocalPlayer;
 }
 
 
@@ -779,11 +780,8 @@ void CRobloxDoc::reset()
 	if (dataModel()->create<RBX::RunService>()->getRunState() != RBX::RS_NORMAL) {
 		RBX::ServiceProvider::create<RBX::RunService>(dataModel().get())->reset();
 
-		// Clear the solo flag before restoring state.
-		// Do NOT manually setParent(nullptr) on the local player here — clearContents()
-		// below will destroy the entire service tree cleanly, including Players and its
-		// local player. Calling setParent() first leaves Players with a dangling internal
-		// localPlayer pointer and causes a crash on the next runsolo() call.
+		// Clear the solo flag before restoring state; clearContents() removes all
+		// Players children (clearing localPlayer and its character) before restoring.
 		m_isSoloPlay = false;
 
 		dataModel()->clearContents();
@@ -807,30 +805,36 @@ void CRobloxDoc::run()
 void CRobloxDoc::runsolo()
 {
 	RBX::DataModel::Lock lock(m_workspace->dataModel());
+	RBX::RunService* runService = dataModel()->create<RBX::RunService>();
+	if (runService->runDisabled || !runService->isEditState()) {
+		return;
+	}
+
+	RBX::Network::Players* players =
+		RBX::ServiceProvider::create<RBX::Network::Players>(dataModel().get());
+	if (players->getLocalPlayer()) {
+		return;
+	}
 
 	// Save state for reset, same as run()
-	if (dataModel()->create<RBX::RunService>()->getRunState() == RBX::RS_NORMAL) {
-		m_resetState.reset(SerializerV2::newRootElement());
-		dataModel()->writeChildren(m_resetState.get());
-	}
+	m_resetState.reset(SerializerV2::newRootElement());
+	dataModel()->writeChildren(m_resetState.get());
 
 	// Ensure the Visit service is present (equivalent to game:GetService("Visit"))
 	RBX::ServiceProvider::create<RBX::Visit>(dataModel().get());
 
 	// Create the local player (equivalent to Players:CreateLocalPlayer(0))
-	RBX::Network::Players* players =
-	    RBX::ServiceProvider::create<RBX::Network::Players>(dataModel().get());
 	std::shared_ptr<RBX::Instance> playerInstance = players->createLocalPlayer(0);
 
-	// Start the simulation (equivalent to RunService:run())
-	RBX::ServiceProvider::create<RBX::RunService>(dataModel().get())->run();
-
-	// Load the character after the simulation is running
+	// Load the character before starting simulation so its scripts start cleanly with Workspace::start()
 	// (equivalent to player:LoadCharacter())
 	if (RBX::Network::Player* player =
-	        dynamic_cast<RBX::Network::Player*>(playerInstance.get())) {
+			dynamic_cast<RBX::Network::Player*>(playerInstance.get())) {
 		player->loadCharacter();
 	}
+
+	// Start the simulation (equivalent to RunService:run())
+	runService->run();
 
 	m_isSoloPlay = true;
 }

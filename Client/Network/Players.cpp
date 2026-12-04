@@ -497,6 +497,12 @@ void Players::onChildRemoving(Instance* child)
 		std::shared_ptr<std::vector<std::shared_ptr<Instance>>>& list = players.write();
 		list->erase(std::find(list->begin(), list->end(), shared_from(child)));
 
+		if (player == localPlayer.get()) {
+			localPlayer.reset();
+			raisePropertyChanged(propLocalPlayer);
+			Notifier<Players, SuperSafeChanged>::raise(SuperSafeChanged(superSafeOn()));
+		}
+
 		if (backendProcessing(this, false)) {
 			event_PlayerRemoving.fire(this, shared_from(player));
 		}
